@@ -50,6 +50,12 @@ Deno.test("clone-product: required fields and unknown source", async () => {
   });
 });
 
+const AUTH_SETTINGS = {
+  login_type: "PSW", suggested_countries: { IT: { msisdn_prefix: "+39", msisdn_max_length: 10, msisdn_regex: "^3", pwd_format: "NUMERIC" } },
+  channel_settings: { email: { signup: { enable: true, triangulation: "OFF", confirm_method: "OTP" }, forgot: { enable: true, type: ["RESET"] }, change_pwd: { enable: false } } },
+  auth_urls: { signup: "/subscribe", forgot: "/forgot", change_pwd: "" },
+};
+
 Deno.test("clone-product: copies product data, locales, login methods, rules and app screens", async () => {
   await withFake(async (fake) => {
     seedEditor(fake, "admin");
@@ -61,7 +67,10 @@ Deno.test("clone-product: copies product data, locales, login methods, rules and
     ]);
     fake.seed("backoffice.product_login_methods", [
       { id: "lm1", product_id: "src", environment: "staging", type: "google", enabled: true, is_default: false, display_order: 10, config: { app_id: "g-1" } },
-      { id: "lm2", product_id: "src", environment: "production", type: "msisdn_pin", enabled: true, is_default: true, display_order: 0, config: {} },
+      { id: "lm2", product_id: "src", environment: "production", type: "email", enabled: true, is_default: true, display_order: 0, config: { email_max_length: 100, pwd_format: "NUMERIC" } },
+    ]);
+    fake.seed("backoffice.product_signup_settings", [
+      { id: "ss1", product_id: "src", environment: "staging", enabled: false, signup_url: null, ...AUTH_SETTINGS },
     ]);
     fake.seed("backoffice.product_translations", [
       { product_locale_id: "loc-src", environment: "staging", namespace: "itTestHomeScreen", key: "title", value: "Ciao" },
@@ -85,6 +94,7 @@ Deno.test("clone-product: copies product data, locales, login methods, rules and
     assertEquals(out.ok, true);
     assertEquals(out.locales_cloned, 1);
     assertEquals(out.app_screens_cloned, 1);
+    assertEquals(out.page_behaviour_rules_cloned, 2);
 
     const product = fake.rows("backoffice.products").find((p) => p.slug === "fr-test")!;
     assertEquals([product.country_code, product.service_id, product.timezone], ["FR", "svc", "Europe/Rome"]);
@@ -92,8 +102,13 @@ Deno.test("clone-product: copies product data, locales, login methods, rules and
     const methods = fake.rows("backoffice.product_login_methods").filter((m) => m.product_id === product.id);
     assertEquals(methods.map((m) => [m.environment, m.type, (m.config as Record<string, unknown>).app_id]), [
       ["staging", "google", "g-1"],
-      ["production", "msisdn_pin", undefined],
+      ["production", "email", undefined],
     ]);
+    const [settings] = fake.rows("backoffice.product_signup_settings").filter((r) => r.product_id === product.id);
+    assertEquals(
+      [settings.environment, settings.login_type, settings.suggested_countries, settings.channel_settings, settings.auth_urls],
+      ["staging", ...Object.values(AUTH_SETTINGS)],
+    );
 
     const locale = fake.rows("backoffice.product_locales").find((l) => l.product_id === product.id)!;
     const rules = fake.rows("backoffice.page_behaviour_rules");

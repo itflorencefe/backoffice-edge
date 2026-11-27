@@ -56,6 +56,14 @@ Access control: **every mode** (`discover`, `documents`, `product`, `packs`, `ch
 
 Apps do not call `atom`: they read packs through `get-product-packs` and published documents (Atom ones included) through `get-product-document`.
 
+`get-product-packs` (aligned to BackOfficeWinfinity 2.0.0-rc2): `GET ?atomProductID=<id>` with the app JWT in
+`Authorization: Bearer <token>` (signed with `APP_JWT_SECRET`, with `service_id` and `product_id` UUID claims).
+401 without a valid token, 403 when the product identity is missing, 400 for an invalid id. The legacy
+`atom_product_id` (query, or POST JSON body) is still read during the transition. The response is unchanged:
+`{ ok: true, packs: [{ productId, packId, packName, value, labels, offerId, price, currency }] }` (price as a number).
+`get-product-config` also returns the environment's Atom id as `config.ATOM_PRODUCT_ID` (from
+`products.atom_product_id_staging` / `_production`, falling back to the public config value).
+
 Atom credentials belong on the server. The browser does not log in to Atom or receive those credentials.
 
 ## 3. Opening the pack section
@@ -460,7 +468,7 @@ Remove calls and wrappers targeting the legacy endpoint after migrating document
 | [`supabase/functions/atom/pack-checks.ts`](../supabase/functions/atom/pack-checks.ts) | Validity rules and saved-versus-Atom warning behavior. |
 | [`supabase/functions/_shared/atom/packs.ts`](../supabase/functions/_shared/atom/packs.ts) | Atom pack retrieval and date extraction. |
 | [`supabase/migrations/20261107150000_product_packs.sql`](../supabase/migrations/20261107150000_product_packs.sql) | Database schema (`backoffice` schema), label validation, RLS policies, and reorder RPC. |
-| [`supabase/functions/get-product-packs/index.ts`](../supabase/functions/get-product-packs/index.ts) | App-facing read of the saved packs (Buy Votes), no login required. |
+| [`supabase/functions/get-product-packs/index.ts`](../supabase/functions/get-product-packs/index.ts) | App-facing read of the saved packs (Buy Votes): app JWT required, see below. |
 
 Keep the UI synchronized with these response contracts. In particular, distinguish a successful response containing check errors from an unsuccessful request, and always retain the configured Atom product scope in reads and writes.
 

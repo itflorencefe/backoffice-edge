@@ -197,7 +197,7 @@ Deno.serve(async (req)=>{
     }
     let menuItemsCloned = await cloneMenuItems(supabaseAdmin, "service_id", source_service_id, newService.id);
     // 4. Clone products
-    await clonePageBehaviour(supabaseAdmin, "service_id", source_service_id, newService.id);
+    let pageRulesCloned = await clonePageBehaviour(supabaseAdmin, "service_id", source_service_id, newService.id);
     const { data: sourceProducts } = await supabaseAdmin.schema("backoffice").from("products").select("*").eq("service_id", source_service_id);
     let productsCloned = 0;
     let localesCloned = 0;
@@ -246,7 +246,7 @@ Deno.serve(async (req)=>{
         });
         if (loginWriteErr) console.error("[error] clone-service: login methods copy failed", loginWriteErr.message);
       }
-      const { data: signupRows, error: signupReadErr } = await supabaseAdmin.schema("backoffice").from("product_signup_settings").select("environment, enabled, signup_url").eq("product_id", srcProduct.id);
+      const { data: signupRows, error: signupReadErr } = await supabaseAdmin.schema("backoffice").from("product_signup_settings").select("environment, enabled, signup_url, login_type, triangulation, confirm_method, forgot_enabled, forgot_types, forgot_url, change_pwd_enabled, change_pwd_url, suggested_countries, auth_urls, channel_settings").eq("product_id", srcProduct.id);
       if (signupReadErr) {
         console.error("[error] clone-service: signup settings read failed", signupReadErr.message);
       } else if (signupRows && signupRows.length > 0) {
@@ -257,7 +257,7 @@ Deno.serve(async (req)=>{
           })), { onConflict: "product_id,environment" });
         if (signupWriteErr) console.error("[error] clone-service: signup settings copy failed", signupWriteErr.message);
       }
-      await clonePageBehaviour(supabaseAdmin, "product_id", srcProduct.id, newProduct.id);
+      pageRulesCloned += await clonePageBehaviour(supabaseAdmin, "product_id", srcProduct.id, newProduct.id);
       menuItemsCloned += await cloneMenuItems(supabaseAdmin, "product_id", srcProduct.id, newProduct.id);
       // Product-level assets keep the source file URLs (files are shared, not copied).
       await copyRows(supabaseAdmin, "product_level_assets", "environment, asset_key, url, mime_type, metadata", "product_id", srcProduct.id, newProduct.id);
@@ -273,7 +273,7 @@ Deno.serve(async (req)=>{
         }).select().single();
         if (locErr || !newLocale) continue;
         localesCloned++;
-        await clonePageBehaviour(supabaseAdmin, "product_locale_id", srcLocale.id, newLocale.id);
+        pageRulesCloned += await clonePageBehaviour(supabaseAdmin, "product_locale_id", srcLocale.id, newLocale.id);
         menuItemsCloned += await cloneMenuItems(supabaseAdmin, "product_locale_id", srcLocale.id, newLocale.id);
         // Clone locale-level data
         const localeTables = [
@@ -295,6 +295,7 @@ Deno.serve(async (req)=>{
       products_cloned: productsCloned,
       locales_cloned: localesCloned,
       menu_items_cloned: menuItemsCloned,
+      page_behaviour_rules_cloned: pageRulesCloned,
       message: `Service cloned successfully with ${productsCloned} product(s) and ${localesCloned} locale(s). Secrets and hostnames were NOT copied.`
     });
   } catch (err) {

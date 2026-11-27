@@ -304,8 +304,9 @@ Deno.serve(async (req)=>{
         if (loginWriteErr) console.error("[error] clone-product: login methods copy failed", loginWriteErr.message);
       }
     }
-    // Signup settings (product level, both environments)
-    const { data: signupRows, error: signupReadErr } = await supabaseAdmin.schema("backoffice").from("product_signup_settings").select("environment, enabled, signup_url").eq("product_id", source_product_id);
+    // Authentication settings (product level, both environments): login type, suggested countries,
+    // channel flows and URLs, plus the frozen legacy columns.
+    const { data: signupRows, error: signupReadErr } = await supabaseAdmin.schema("backoffice").from("product_signup_settings").select("environment, enabled, signup_url, login_type, triangulation, confirm_method, forgot_enabled, forgot_types, forgot_url, change_pwd_enabled, change_pwd_url, suggested_countries, auth_urls, channel_settings").eq("product_id", source_product_id);
     if (signupReadErr) {
       console.error("[error] clone-product: signup settings read failed", signupReadErr.message);
     } else if (signupRows && signupRows.length > 0) {
@@ -328,7 +329,7 @@ Deno.serve(async (req)=>{
       if (productAssetsWriteErr) console.error("[error] clone-product: product assets copy failed", productAssetsWriteErr.message);
     }
     // URL & Behaviour rules of the product (locale rules are copied with each locale)
-    await clonePageBehaviour(supabaseAdmin, "product_id", source_product_id, newProduct.id);
+    let pageRulesCloned = await clonePageBehaviour(supabaseAdmin, "product_id", source_product_id, newProduct.id);
     // 3. Fetch source locales
     const { data: sourceLocales } = await supabaseAdmin
       .schema("backoffice").from("product_locales")
@@ -351,6 +352,7 @@ Deno.serve(async (req)=>{
         locales_cloned: 0,
         app_screens_cloned: appScreensCloned,
         menu_items_cloned: menuItemsCloned,
+        page_behaviour_rules_cloned: pageRulesCloned,
         message: "Product cloned (no locales to copy)",
       });
     }
@@ -406,7 +408,7 @@ Deno.serve(async (req)=>{
             product_locale_id: newLocale.id
           })));
       }
-      await clonePageBehaviour(supabaseAdmin, "product_locale_id", srcLocale.id, newLocale.id);
+      pageRulesCloned += await clonePageBehaviour(supabaseAdmin, "product_locale_id", srcLocale.id, newLocale.id);
       menuItemsCloned += await cloneMenuItems(supabaseAdmin, "product_locale_id", srcLocale.id, newLocale.id, menuPair);
       // Clone footer items
       const { data: footerItems } = await supabaseAdmin.schema("backoffice").from("product_footer_items").select("environment, item_key, label, url, icon, display_order, item_group, visible").eq("product_locale_id", srcLocale.id);
@@ -449,6 +451,7 @@ Deno.serve(async (req)=>{
       locales_cloned: localesCloned,
       app_screens_cloned: appScreensCloned,
       menu_items_cloned: menuItemsCloned,
+      page_behaviour_rules_cloned: pageRulesCloned,
       message: `Product cloned successfully with ${localesCloned} locale(s). Secrets were NOT copied for security reasons.`,
     });
   } catch (err) {

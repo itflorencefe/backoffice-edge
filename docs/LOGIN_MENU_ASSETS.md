@@ -2,6 +2,9 @@
 
 Migration [`20261106120000_menu_login_assets.sql`](../supabase/migrations/20261106120000_menu_login_assets.sql), ported from bravigo-migration `packs/bbm`. This note lists what changes for the apps and for the back office.
 
+> **Superseded:** since `20261126120000` `get-product-config` returns `authentication` instead of `login_methods`;
+> see [AUTHENTICATION.md](AUTHENTICATION.md). The section below is kept for history.
+
 ## Breaking change for the apps: `get-product-config` → `login_methods`
 
 **Before:** an array of methods with combined types (`msisdn_pin`, `email_password_otp`, …), per-method `allow_signup` / `signup_url`, and the service defaults used when the product had no rows.

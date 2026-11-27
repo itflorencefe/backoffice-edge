@@ -16,169 +16,6 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-// Country-specific MSISDN validation rules and PIN configuration.
-// These are injected at response time based on product.country_code.
-const COUNTRY_PHONE_RULES: Record<string, {
-  msisdn_prefix: string;
-  msisdn_regex: string;
-  msisdn_regex_flags: string;
-  msisdn_min_length: number;
-  msisdn_max_length: number;
-  pin_length: number;
-  pin_numeric_only: boolean;
-  pin_regex: string;
-  pin_regex_flags: string;
-}> = {
-  IT: {
-    msisdn_prefix: '+39',
-    msisdn_regex: '^\\+?39[0-9]{9,10}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 13,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  GB: {
-    msisdn_prefix: '+44',
-    msisdn_regex: '^\\+?44[0-9]{10}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 13,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  DE: {
-    msisdn_prefix: '+49',
-    msisdn_regex: '^\\+?49[0-9]{10,11}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 14,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  FR: {
-    msisdn_prefix: '+33',
-    msisdn_regex: '^\\+?33[0-9]{9}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 11,
-    msisdn_max_length: 12,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  ES: {
-    msisdn_prefix: '+34',
-    msisdn_regex: '^\\+?34[0-9]{9}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 11,
-    msisdn_max_length: 12,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  US: {
-    msisdn_prefix: '+1',
-    msisdn_regex: '^\\+?1[2-9][0-9]{9}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 11,
-    msisdn_max_length: 12,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  BR: {
-    msisdn_prefix: '+55',
-    msisdn_regex: '^\\+?55[0-9]{10,11}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 14,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  ZA: {
-    msisdn_prefix: '+27',
-    msisdn_regex: '^\\+?27[0-9]{9}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 11,
-    msisdn_max_length: 12,
-    pin_length: 5,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{5}$',
-    pin_regex_flags: '',
-  },
-  NG: {
-    msisdn_prefix: '+234',
-    msisdn_regex: '^\\+?234[0-9]{10}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 13,
-    msisdn_max_length: 14,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  KE: {
-    msisdn_prefix: '+254',
-    msisdn_regex: '^\\+?254[0-9]{9}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 13,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  IN: {
-    msisdn_prefix: '+91',
-    msisdn_regex: '^\\+?91[6-9][0-9]{9}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 13,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-  PH: {
-    msisdn_prefix: '+63',
-    msisdn_regex: '^\\+?63[0-9]{10}$',
-    msisdn_regex_flags: '',
-    msisdn_min_length: 12,
-    msisdn_max_length: 13,
-    pin_length: 4,
-    pin_numeric_only: true,
-    pin_regex: '^[0-9]{4}$',
-    pin_regex_flags: '',
-  },
-};
-
-// Fallback for countries not in the map
-const DEFAULT_PHONE_RULES = {
-  msisdn_prefix: '+',
-  msisdn_regex: '^\\+?[0-9]{7,15}$',
-  msisdn_regex_flags: '',
-  msisdn_min_length: 7,
-  msisdn_max_length: 15,
-  pin_length: 4,
-  pin_numeric_only: true,
-  pin_regex: '^[0-9]{4}$',
-  pin_regex_flags: '',
-};
-
-// Types that require MSISDN phone rules injected into their config
-const MSISDN_TYPES = new Set(['msisdn']);
-
 // BCP 47 valid locales set for locale resolution
 const VALID_LOCALES: Set<string> = new Set([
   'af-ZA', 'am-ET', 'ar-AE', 'ar-BH', 'ar-DZ', 'ar-EG', 'ar-IQ', 'ar-JO',
@@ -377,11 +214,11 @@ Deno.serve(async (req: Request) => {
         .eq("service_id", service.id).eq("environment", environment),
       supabase.schema("backoffice").from("product_feature_flags").select("flag_key, enabled")
         .eq("product_locale_id", locale.id).eq("environment", environment),
-      // Signup settings + Login Methods (product-level only, no service fallback)
-      supabase.schema("backoffice").from("product_signup_settings").select("enabled, signup_url")
+      // Authentication settings + enabled login channels (product-level only, no service fallback)
+      supabase.schema("backoffice").from("product_signup_settings").select("login_type, suggested_countries, auth_urls, channel_settings")
         .eq("product_id", product.id).eq("environment", environment).maybeSingle(),
-      supabase.schema("backoffice").from("product_login_methods").select("type, enabled, is_default, display_order, label_i18n_key, icon, feature_flag, min_app_version, max_app_version, config")
-        .eq("product_id", product.id).eq("environment", environment).order("display_order"),
+      supabase.schema("backoffice").from("product_login_methods").select("type, enabled, config")
+        .eq("product_id", product.id).eq("environment", environment).eq("enabled", true),
       // Menu Items
       supabase.schema("backoffice").from("product_menu_items").select("id, item_key, label, url, icon, icon_url, display_order, parent_key, visible, enabled, service_id, product_id, product_locale_id, route, external_url, auth_required, label_i18n_key, feature_flag, badge_text, badge_i18n_key, badge_color, min_app_version, max_app_version, screen_slug")
         .eq("environment", environment)
@@ -459,6 +296,12 @@ Deno.serve(async (req: Request) => {
       configMap[c.key] = c.value;
     }
 
+    // Atom product ID: prefer backoffice.products columns; keep public-config when unset.
+    const atomProductId = environment === "production"
+      ? product.atom_product_id_production
+      : product.atom_product_id_staging;
+    if (atomProductId != null) configMap.ATOM_PRODUCT_ID = String(atomProductId);
+
     // 9. Merge flags (key-based, locale wins)
     const flagsMap: Record<string, boolean> = {};
     for (const f of (svcFlags.data || [])) {
@@ -468,41 +311,76 @@ Deno.serve(async (req: Request) => {
       flagsMap[f.flag_key] = f.enabled;
     }
 
-    // 10. login_methods block: { signup, methods }. signup is always present (disabled when no row);
-    // methods is [] for a product without rows. MSISDN gets country phone rules; stored values win.
-    if (signupSettingsRow.error) console.error("[error] [get-product-config] signup settings query failed", signupSettingsRow.error.message);
+    // 10. Authentication: { type, suggested_countries, methods }. suggested_countries is always
+    // present ({} when empty). Only enabled channels appear in methods, in contract order, with
+    // whitelisted fields; unset urls are "". Forgot / change_pwd are forced off with OTP login and,
+    // on MSISDN, while pinless is on (both also enforced by the DB).
+    if (signupSettingsRow.error) console.error("[error] [get-product-config] authentication settings query failed", signupSettingsRow.error.message);
     if (localeLoginMethods.error) console.error("[error] [get-product-config] login methods query failed", localeLoginMethods.error.message);
-    const signup = {
-      enabled: signupSettingsRow.data?.enabled ?? false,
-      url: signupSettingsRow.data?.signup_url ?? null,
+    const auth = signupSettingsRow.data;
+    const loginType = auth?.login_type === "OTP" ? "OTP" : "PSW";
+    const configByType = new Map<string, Record<string, unknown>>();
+    for (const m of (localeLoginMethods.data || []) as { type: string; config: Record<string, unknown> | null }[]) {
+      configByType.set(m.type, m.config || {});
+    }
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
+    const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
+    const suggestedCountries: Record<string, unknown> = {};
+    for (const [iso, raw] of Object.entries(obj(auth?.suggested_countries))) {
+      const r = obj(raw);
+      suggestedCountries[iso] = {
+        msisdn_prefix: str(r.msisdn_prefix),
+        msisdn_max_length: num(r.msisdn_max_length),
+        msisdn_regex: str(r.msisdn_regex),
+        pwd_format: str(r.pwd_format),
+      };
+    }
+
+    const channelSettings = obj(auth?.channel_settings);
+    const flowsOf = (channel: "email" | "msisdn") => {
+      const c = obj(channelSettings[channel]);
+      const signup = obj(c.signup);
+      const forgot = obj(c.forgot);
+      const change = obj(c.change_pwd);
+      const pinless = channel === "msisdn" && c.msisdn_pinless === true;
+      const pwdFlows = loginType === "PSW" && !pinless;
+      return {
+        pinless,
+        signup: {
+          enable: signup.enable === true,
+          triangulation: str(signup.triangulation) || "OFF",
+          confirm_method: str(signup.confirm_method) || "OTP",
+        },
+        forgot: {
+          enable: pwdFlows && forgot.enable === true,
+          type: Array.isArray(forgot.type) ? forgot.type.filter((t) => typeof t === "string") : [],
+        },
+        change_pwd: { enable: pwdFlows && change.enable === true },
+      };
     };
-    const phoneRules = COUNTRY_PHONE_RULES[product.country_code] || DEFAULT_PHONE_RULES;
-    const loginMethods = (localeLoginMethods.data || []).map((m: {
-        type: string; enabled: boolean; is_default: boolean; display_order: number;
-        label_i18n_key: string | null; icon: string | null;
-        feature_flag: string | null; min_app_version: string | null; max_app_version: string | null;
-        config: Record<string, unknown>;
-      }) => {
-        let config = m.config || {};
 
-        // Inject phone rules for any method that uses MSISDN
-        if (MSISDN_TYPES.has(m.type)) {
-          config = { ...phoneRules, ...config };
-        }
-
-        return {
-          type: m.type,
-          enabled: m.enabled,
-          default: m.is_default,
-          order: m.display_order,
-          label_i18n_key: m.label_i18n_key || undefined,
-          icon: m.icon || undefined,
-          feature_flag: m.feature_flag || undefined,
-          min_app_version: m.min_app_version || undefined,
-          max_app_version: m.max_app_version || undefined,
-          config,
-        };
-      });
+    const authMethods: Record<string, unknown> = {};
+    for (const type of ["email", "msisdn", "facebook", "apple", "google", "discord", "pub_k"]) {
+      const c = configByType.get(type);
+      if (!c) continue;
+      if (type === "email") {
+        const f = flowsOf("email");
+        authMethods.email = { email_max_length: num(c.email_max_length), pwd_format: str(c.pwd_format), signup: f.signup, forgot: f.forgot, change_pwd: f.change_pwd };
+      } else if (type === "msisdn") {
+        const f = flowsOf("msisdn");
+        authMethods.msisdn = { msisdn_pinless: f.pinless, signup: f.signup, forgot: f.forgot, change_pwd: f.change_pwd };
+      } else if (type === "pub_k") {
+        authMethods.pub_k = { key: str(c.key) };
+      } else {
+        authMethods[type] = { app_id: str(c.app_id) };
+      }
+    }
+    // Product-level landing pages shared by every channel; always present, "" when not configured.
+    const authUrls = obj(auth?.auth_urls);
+    const authUrl = { signup: str(authUrls.signup), forgot: str(authUrls.forgot), change_pwd: str(authUrls.change_pwd) };
+    const authentication = { type: loginType, suggested_countries: suggestedCountries, url: authUrl, methods: authMethods };
 
     // 11. Menu items: Service > Product > Locale chain, per item_key the most
     // specific level wins; a winning row with enabled = false removes the item.
@@ -772,7 +650,7 @@ Deno.serve(async (req: Request) => {
       translations: translationsMap,
       config: configMap,
       feature_flags: flagsMap,
-      login_methods: { signup, methods: loginMethods },
+      authentication,
       menu_items: menuItems,
       footer_items: footerItems,
       footer_columns: (locale as Record<string, unknown>)[environment === 'production' ? 'footer_columns_production' : 'footer_columns_staging'] as number || 1,
