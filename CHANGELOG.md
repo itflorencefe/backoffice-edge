@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/itflorencefe/backoffice-edge/compare/1.2.0...1.3.0) (2026-11-30)
+
+### Features
+
+* align db ([d0fef64](https://github.com/itflorencefe/backoffice-edge/commit/d0fef6493d678974f905ee3338ba4b79f6ecf8ab))
+* Merge pull request [#11](https://github.com/itflorencefe/backoffice-edge/issues/11) from itflorencefe/feature/bow-rc2-alignment ([1be7311](https://github.com/itflorencefe/backoffice-edge/commit/1be7311a85c651f62fdbaf1537239f0d487e5857))
+
 ## [1.2.0](https://github.com/itflorencefe/backoffice-edge/compare/1.1.0...1.2.0) (2026-11-12)
 
 ### Features
