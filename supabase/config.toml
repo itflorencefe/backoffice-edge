@@ -33,6 +33,12 @@ verify_jwt = false
 [functions.smart-journey]
 verify_jwt = false
 
+# Called before any login (setup wizard) with the publishable key: the new keys (sb_publishable_)
+# are not JWTs, so the gateway check must be off. The function itself only works while
+# backoffice.backoffice_users is empty (409 ADMIN_EXISTS afterwards).
+[functions.create-first-user]
+verify_jwt = false
+
 [functions.get-product-config]
 verify_jwt = false
 
