@@ -19,7 +19,20 @@ export interface ResolvedProduct {
     native_bundle_id: string | null;
     hostname_staging: string | null;
     hostname_production: string | null;
+    atom_product_id_staging: number | null;
+    atom_product_id_production: number | null;
   };
+}
+
+/** Always includes service_id for join paths; stripped by toProduct before return. */
+const PRODUCT_SELECT =
+  "id, slug, display_name, country_code, native_bundle_id, hostname_staging, hostname_production, atom_product_id_staging, atom_product_id_production, service_id";
+
+type ProductRow = ResolvedProduct["product"] & { service_id: string };
+
+function toProduct(row: ProductRow): ResolvedProduct["product"] {
+  const { service_id: _, ...product } = row;
+  return product;
 }
 
 export async function resolveProduct(
@@ -33,22 +46,23 @@ export async function resolveProduct(
     const hostnameCol = env === "staging" ? "hostname_staging" : "hostname_production";
     const { data: product, error } = await supabase
       .schema("backoffice").from("products")
-      .select("id, slug, display_name, country_code, native_bundle_id, hostname_staging, hostname_production, service_id")
+      .select(PRODUCT_SELECT)
       .eq(hostnameCol, params.domain)
       .eq("status", "active")
       .maybeSingle();
 
     if (error) throw new Error(`Domain lookup failed: ${error.message}`);
     if (product) {
+      const row = product as ProductRow;
       const { data: svc } = await supabase
         .schema("backoffice").from("services")
         .select("id, slug, display_name")
-        .eq("id", product.service_id)
+        .eq("id", row.service_id)
         .single();
       return {
         detected_by: "domain",
         service: svc!,
-        product: { id: product.id, slug: product.slug, country_code: product.country_code, display_name: product.display_name, native_bundle_id: product.native_bundle_id, hostname_staging: product.hostname_staging, hostname_production: product.hostname_production },
+        product: toProduct(row),
       };
     }
   }
@@ -57,7 +71,7 @@ export async function resolveProduct(
   if (params.bundle_id && params.country_code) {
     const { data: product, error } = await supabase
       .schema("backoffice").from("products")
-      .select("id, slug, display_name, country_code, native_bundle_id, hostname_staging, hostname_production, service_id")
+      .select(PRODUCT_SELECT)
       .eq("native_bundle_id", params.bundle_id)
       .eq("country_code", params.country_code.toUpperCase())
       .eq("status", "active")
@@ -65,15 +79,16 @@ export async function resolveProduct(
 
     if (error) throw new Error(`Bundle+country lookup failed: ${error.message}`);
     if (product) {
+      const row = product as ProductRow;
       const { data: svc } = await supabase
         .schema("backoffice").from("services")
         .select("id, slug, display_name")
-        .eq("id", product.service_id)
+        .eq("id", row.service_id)
         .single();
       return {
         detected_by: "bundle_id+country",
         service: svc!,
-        product: { id: product.id, slug: product.slug, country_code: product.country_code, display_name: product.display_name, native_bundle_id: product.native_bundle_id, hostname_staging: product.hostname_staging, hostname_production: product.hostname_production },
+        product: toProduct(row),
       };
     }
   }
@@ -82,7 +97,7 @@ export async function resolveProduct(
   if (params.bundle_id) {
     const { data: product, error } = await supabase
       .schema("backoffice").from("products")
-      .select("id, slug, display_name, country_code, native_bundle_id, hostname_staging, hostname_production, service_id")
+      .select(PRODUCT_SELECT)
       .eq("native_bundle_id", params.bundle_id)
       .eq("is_default", true)
       .eq("status", "active")
@@ -90,15 +105,16 @@ export async function resolveProduct(
 
     if (error) throw new Error(`Bundle default lookup failed: ${error.message}`);
     if (product) {
+      const row = product as ProductRow;
       const { data: svc } = await supabase
         .schema("backoffice").from("services")
         .select("id, slug, display_name")
-        .eq("id", product.service_id)
+        .eq("id", row.service_id)
         .single();
       return {
         detected_by: "bundle_id+default",
         service: svc!,
-        product: { id: product.id, slug: product.slug, country_code: product.country_code, display_name: product.display_name, native_bundle_id: product.native_bundle_id, hostname_staging: product.hostname_staging, hostname_production: product.hostname_production },
+        product: toProduct(row),
       };
     }
   }
@@ -117,7 +133,7 @@ export async function resolveProduct(
 
     const { data: product, error } = await supabase
       .schema("backoffice").from("products")
-      .select("id, slug, display_name, country_code, native_bundle_id, hostname_staging, hostname_production")
+      .select(PRODUCT_SELECT)
       .eq("service_id", svc.id)
       .eq("country_code", params.country_code.toUpperCase())
       .eq("status", "active")
@@ -128,7 +144,7 @@ export async function resolveProduct(
       return {
         detected_by: "slug+country",
         service: svc,
-        product: { id: product.id, slug: product.slug, country_code: product.country_code, display_name: product.display_name, native_bundle_id: product.native_bundle_id, hostname_staging: product.hostname_staging, hostname_production: product.hostname_production },
+        product: toProduct(product as ProductRow),
       };
     }
   }
@@ -147,7 +163,7 @@ export async function resolveProduct(
 
     const { data: product, error } = await supabase
       .schema("backoffice").from("products")
-      .select("id, slug, display_name, country_code, native_bundle_id, hostname_staging, hostname_production")
+      .select(PRODUCT_SELECT)
       .eq("service_id", svc.id)
       .eq("is_default", true)
       .eq("status", "active")
@@ -159,7 +175,7 @@ export async function resolveProduct(
     return {
       detected_by: "slug+default",
       service: svc,
-      product: { id: product.id, slug: product.slug, country_code: product.country_code, display_name: product.display_name, native_bundle_id: product.native_bundle_id, hostname_staging: product.hostname_staging, hostname_production: product.hostname_production },
+      product: toProduct(product as ProductRow),
     };
   }
 

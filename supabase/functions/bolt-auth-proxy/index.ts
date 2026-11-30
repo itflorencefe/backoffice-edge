@@ -1,8 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { type BoltAuthClient, type BoltAuthEnv, createBoltAuthClient, createMemoryStorage } from "@digitalvirgo/su-bolt-core";
+import { type BoltAuthClient } from "@digitalvirgo/su-bolt-core";
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
 import { create as jwtCreate, getNumericDate } from "jsr:@zaubrik/djwt@3.0.2";
 import { resolveProduct, type ResolveProductParams } from "../_shared/resolve-product.ts";
+import { buildSmartUserClient } from "./smart-user-client.ts";
+import { handleUserProfileRoute, isUserProfilePath, type UserProfileRequestBody } from "./user-profile.ts";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -13,7 +15,7 @@ const CORS_HEADERS: Record<string, string> = {
 
 const TAG = "[bolt-auth-proxy]";
 const APP_JWT_TTL_SECONDS = 1500;
-const LOCAL_AUTH_PASSWORD = "123456";
+const LOCAL_AUTH_PASSWORD = "KGPP7SGfNpDrdS8";
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -23,37 +25,13 @@ function json(body: unknown, status: number): Response {
 }
 
 interface CommandRequest {
-  command: string;
+  command?: string;
   userToken?: string;
   service_slug?: string;
   domain?: string;
   bundle_id?: string;
   country_code?: string;
   environment?: "staging" | "production";
-}
-
-function buildClient(serviceSlug: string) {
-  const slugUpper = serviceSlug.toUpperCase().replace(/-/g, "_");
-  const identifierKey = `${slugUpper}_SMART_USER_APP_ID`;
-  const secretKey = `${slugUpper}_SMART_USER_APP_SECRET`;
-
-  const identifier = Deno.env.get(identifierKey) ?? "";
-  const secret = Deno.env.get(secretKey) ?? "";
-  const env = (Deno.env.get("SMART_USER_APP_ENV") ?? "STAG") as BoltAuthEnv;
-
-  if (!identifier || !secret) {
-    return { client: null, error: `Server misconfigured: missing ${identifierKey} or ${secretKey}` };
-  }
-
-  const client = createBoltAuthClient({
-    env,
-    appCredentials: { identifier, secret },
-    storage: createMemoryStorage(),
-    debug: true,
-    logRequests: true,
-  });
-
-  return { client, error: null };
 }
 
 function buildSupabaseAdmin() {
@@ -373,7 +351,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    if (req.method === "GET") {
+    const pathname = new URL(req.url).pathname;
+    const userProfileRoute = isUserProfilePath(pathname);
+
+    if (req.method === "GET" && !userProfileRoute) {
       return json({
         ok: true,
         mode: local ? "local" : "production",
@@ -389,25 +370,75 @@ Deno.serve(async (req: Request): Promise<Response> => {
             service_slug: "<optional: fallback service slug>",
             environment: "<optional: staging | production>",
           },
+          user_profile: "/functions/v1/bolt-auth-proxy/user-profile",
         },
       }, 200);
     }
 
-    if (req.method !== "POST") {
+    if (req.method !== "POST" && !(req.method === "GET" && userProfileRoute)) {
       return json({ ok: false, error: { message: "Method not allowed" } }, 405);
     }
 
-    let body: CommandRequest;
-    try {
-      body = await req.json();
-    } catch {
-      return json({ ok: false, error: { message: "Invalid JSON" } }, 400);
+    let body: CommandRequest & UserProfileRequestBody = {};
+    if (req.method === "POST") {
+      try {
+        body = await req.json();
+      } catch {
+        return json({ ok: false, error: { message: "Invalid JSON" } }, 400);
+      }
+    }
+
+    if (userProfileRoute) {
+      // Profile commands are only accepted on /user-profile, never on the proxy root.
+      if (req.method === "GET") {
+        return await handleUserProfileRoute(req, null, body, ts, CORS_HEADERS);
+      }
+
+      let resolvedSlugForClient = body.service_slug;
+      if (!resolvedSlugForClient) {
+        if (!body.domain && !body.bundle_id) {
+          return json({
+            ok: false,
+            error: {
+              message: "Missing resolution parameters (domain, bundle_id, or service_slug)",
+              code: "VALIDATION_ERROR",
+            },
+          }, 400);
+        }
+        const { admin: preAdmin } = buildSupabaseAdmin();
+        if (preAdmin) {
+          try {
+            const preResolved = await resolveProduct(preAdmin, {
+              domain: body.domain,
+              bundle_id: body.bundle_id,
+              country_code: body.country_code,
+              environment: body.environment,
+            });
+            resolvedSlugForClient = preResolved.service.slug;
+          } catch (err) {
+            const message = err instanceof Error ? err.message : "Product resolution failed";
+            return json({ ok: false, error: { message, code: "PRODUCT_RESOLUTION_FAILED" } }, 404);
+          }
+        }
+      }
+      if (!resolvedSlugForClient) {
+        return json({ ok: false, error: { message: "Could not determine service_slug", code: "VALIDATION_ERROR" } }, 400);
+      }
+      const { client, error } = buildSmartUserClient(resolvedSlugForClient);
+      if (!client) {
+        console.error(`${TAG} ${ts} | ${error}`);
+        return json({ ok: false, error: { message: error } }, 500);
+      }
+      await client.initialize();
+      console.log(`${TAG} ${ts} | user-profile command=${body.command ?? "(none)"} service=${resolvedSlugForClient}`);
+      return await handleUserProfileRoute(req, client, body, ts, CORS_HEADERS);
     }
 
     if (!body.command) {
       return json({ ok: false, error: { message: "Missing command" } }, 400);
     }
-    if (!body.userToken) {
+    const userToken = body.userToken?.trim();
+    if (!userToken) {
       return json({ ok: false, error: { message: "Missing userToken" } }, 400);
     }
 
@@ -440,7 +471,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return json({ ok: false, error: { message: "Could not determine service_slug", code: "VALIDATION_ERROR" } }, 400);
     }
 
-    const { client, error } = buildClient(resolvedSlugForClient);
+    const { client, error } = buildSmartUserClient(resolvedSlugForClient);
     if (!client) {
       console.error(`${TAG} ${ts} | ${error}`);
       return json({ ok: false, error: { message: error } }, 500);
@@ -453,28 +484,37 @@ Deno.serve(async (req: Request): Promise<Response> => {
     switch (body.command) {
       case "syncUser": {
         if (local) {
-          return await handleSyncUserLocal(client, body, body.userToken, ts);
+          return await handleSyncUserLocal(client, body, userToken, ts);
         }
-        return await handleSyncUserProduction(client, body, body.userToken, ts);
+        return await handleSyncUserProduction(client, body, userToken, ts);
       }
 
       case "fetchCurrentUser": {
-        const absoluteReference = await resolveAbsoluteReference(client, body.userToken, ts);
+        const absoluteReference = await resolveAbsoluteReference(client, userToken, ts);
         console.log(`${TAG} ${ts} | fetchCurrentUser absoluteReference=${absoluteReference}`);
         return json({ ok: true, data: { absoluteReference } }, 200);
       }
 
       case "getIdentities": {
-        const data = await client.getIdentities(body.userToken);
+        const data = await client.getIdentities(userToken);
         console.log(`${TAG} ${ts} | getIdentities success`);
         return json({ ok: true, data }, 200);
       }
 
       case "isPayingFor": {
-        const data = await client.isPayingFor(body.userToken);
+        const data = await client.isPayingFor(userToken);
         console.log(`${TAG} ${ts} | isPayingFor success`);
         return json({ ok: true, data }, 200);
       }
+
+      case "completeProfile":
+        return json({
+          ok: false,
+          error: {
+            message: "completeProfile is only available on /functions/v1/bolt-auth-proxy/user-profile",
+            code: "WRONG_PATH",
+          },
+        }, 400);
 
       default:
         return json({ ok: false, error: { message: `Unknown command: ${body.command}` } }, 400);

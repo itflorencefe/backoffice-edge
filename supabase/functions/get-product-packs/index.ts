@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { verifyAppJwt } from "../_shared/verify-app-jwt.ts";
 
 type LabelColor =
   | { type: 'solid'; value: string }
@@ -42,18 +43,25 @@ function asNullableNumber(value: unknown): number | null {
   return null;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID_ERROR = "atomProductID must be a positive integer.";
+
+/** `atomProductID` query (BackOfficeWinfinity contract); legacy `atom_product_id` (query or POST body) still read. */
 async function readProductId(req: Request): Promise<number> {
-  let value: unknown = new URL(req.url).searchParams.get('atom_product_id');
-  if (value === null && req.method === 'POST') {
-    try { value = (await req.json())?.atom_product_id; }
-    catch { throw new InputError('Invalid JSON request body.'); }
+  const params = new URL(req.url).searchParams;
+  let value: unknown = params.get("atomProductID") ?? params.get("atom_product_id");
+  if (value === null && req.method === "POST") {
+    try {
+      const body = await req.json();
+      value = body?.atomProductID ?? body?.atom_product_id;
+    } catch { throw new InputError("Invalid JSON request body."); }
   }
-  if ((typeof value !== 'string' && typeof value !== 'number') || !/^\d+$/.test(String(value))) {
-    throw new InputError('atom_product_id must be a positive integer.');
+  if ((typeof value !== "string" && typeof value !== "number") || !/^\d+$/.test(String(value))) {
+    throw new InputError(ID_ERROR);
   }
   const productId = Number(value);
   if (!Number.isSafeInteger(productId) || productId <= 0 || productId > 2147483647) {
-    throw new InputError('atom_product_id must be a positive integer.');
+    throw new InputError(ID_ERROR);
   }
   return productId;
 }
@@ -63,6 +71,12 @@ export function createHandler(load: (productId: number) => Promise<ProductPack[]
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
     if (req.method !== "GET" && req.method !== "POST") return json({ ok: false, error: "Method not allowed" }, 405);
     try {
+      // App-facing: a valid app JWT with its product identity is required (as in BackOfficeWinfinity 2.0.0-rc2).
+      const auth = await verifyAppJwt(req);
+      if (!auth.ok) return json({ ok: false, error: auth.message }, auth.status);
+      if (!UUID.test(auth.claims.product_id) || !UUID.test(auth.claims.service_id)) {
+        return json({ ok: false, error: "Missing or invalid product identity in token." }, 403);
+      }
       const productId = await readProductId(req);
       const rows = await load(productId);
       // Return only the fields used by Buy Votes.

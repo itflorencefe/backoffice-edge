@@ -171,34 +171,98 @@ Deno.test("get-product-config: locale values override service defaults", async (
   });
 });
 
-Deno.test("get-product-config: login_methods block with signup settings and country rules only for msisdn", async () => {
+Deno.test("get-product-config: authentication block (type, suggested countries, url, enabled methods only)", async () => {
   await withFake(async (fake) => {
     seedProduct(fake);
     fake.seed("backoffice.product_login_methods", [
-      { product_id: PRODUCT, environment: "staging", type: "google", enabled: true, is_default: false, display_order: 20, config: { app_id: "g-1" } },
-      { product_id: PRODUCT, environment: "staging", type: "msisdn", enabled: true, is_default: true, display_order: 10, config: { mode: "password", password_format: "numeric", pin_length: 6 } },
-      { product_id: PRODUCT, environment: "production", type: "apple", enabled: true, is_default: false, display_order: 0, config: {} },
+      { product_id: PRODUCT, environment: "staging", type: "google", enabled: true, config: { app_id: "g-1", secret: "x" } },
+      { product_id: PRODUCT, environment: "staging", type: "email", enabled: true, config: { email_max_length: 80, pwd_format: "NUMERIC" } },
+      { product_id: PRODUCT, environment: "staging", type: "msisdn", enabled: true, config: { countries: { IT: {} } } },
+      { product_id: PRODUCT, environment: "staging", type: "pub_k", enabled: true, config: { key: "K", app_id: "no" } },
+      { product_id: PRODUCT, environment: "staging", type: "apple", enabled: false, config: { app_id: "off" } },
+      { product_id: PRODUCT, environment: "production", type: "discord", enabled: true, config: { app_id: "prod" } },
+    ]);
+    const flows = (pinless: boolean) => ({
+      ...(pinless ? { msisdn_pinless: true } : {}),
+      signup: { enable: true, triangulation: "OPTIONAL", confirm_method: "TOKEN", url: "/legacy" },
+      forgot: { enable: true, type: ["RESET", "OTP"] },
+      change_pwd: { enable: true },
+    });
+    fake.seed("backoffice.product_signup_settings", [
+      {
+        product_id: PRODUCT, environment: "staging", login_type: "PSW",
+        suggested_countries: { IT: { msisdn_prefix: "+39", msisdn_max_length: "10", msisdn_regex: "^3\\d+$", pwd_format: "NUMERIC", extra: 1 } },
+        auth_urls: { signup: "/subscribe", forgot: "https://x.test/forgot" },
+        channel_settings: { email: flows(false), msisdn: flows(true) },
+      },
+    ]);
+    const auth = (await call(base)).body.authentication as Row;
+    assertEquals(Object.keys(auth), ["type", "suggested_countries", "url", "methods"]);
+    assertEquals(auth.type, "PSW");
+    assertEquals(auth.suggested_countries, { IT: { msisdn_prefix: "+39", msisdn_max_length: 10, msisdn_regex: "^3\\d+$", pwd_format: "NUMERIC" } });
+    assertEquals(auth.url, { signup: "/subscribe", forgot: "https://x.test/forgot", change_pwd: "" });
+    const methods = auth.methods as Record<string, Row>;
+    assertEquals(Object.keys(methods), ["email", "msisdn", "google", "pub_k"]);
+    assertEquals(methods.email, {
+      email_max_length: 80, pwd_format: "NUMERIC",
+      signup: { enable: true, triangulation: "OPTIONAL", confirm_method: "TOKEN" },
+      forgot: { enable: true, type: ["RESET", "OTP"] },
+      change_pwd: { enable: true },
+    });
+    // Pinless MSISDN: forgot / change password forced off.
+    assertEquals(methods.msisdn, {
+      msisdn_pinless: true,
+      signup: { enable: true, triangulation: "OPTIONAL", confirm_method: "TOKEN" },
+      forgot: { enable: false, type: ["RESET", "OTP"] },
+      change_pwd: { enable: false },
+    });
+    assertEquals(methods.google, { app_id: "g-1" });
+    assertEquals(methods.pub_k, { key: "K" });
+    assertEquals("login_methods" in (await call(base)).body, false);
+  });
+});
+
+Deno.test("get-product-config: OTP login forces forgot / change password off; no settings row gives the defaults", async () => {
+  await withFake(async (fake) => {
+    seedProduct(fake);
+    fake.seed("backoffice.product_login_methods", [
+      { product_id: PRODUCT, environment: "staging", type: "email", enabled: true, config: { email_max_length: 100, pwd_format: "ALPHA_NUMERIC" } },
     ]);
     fake.seed("backoffice.product_signup_settings", [
-      { product_id: PRODUCT, environment: "staging", enabled: true, signup_url: "/register" },
+      {
+        product_id: PRODUCT, environment: "staging", login_type: "OTP", suggested_countries: {}, auth_urls: {},
+        channel_settings: { email: { forgot: { enable: true, type: ["RESET"] }, change_pwd: { enable: true } } },
+      },
     ]);
-    const block = (await call(base)).body.login_methods as { signup: Row; methods: Row[] };
-    assertEquals(block.signup, { enabled: true, url: "/register" });
-    const methods = block.methods;
-    assertEquals(methods.map((m) => [m.type, m.order, m.default]), [["msisdn", 10, true], ["google", 20, false]]);
-    const msisdn = methods[0].config as Row;
-    assertEquals(msisdn.msisdn_prefix, "+39");
-    assertEquals([msisdn.mode, msisdn.password_format, msisdn.pin_length], ["password", "numeric", 6]);
-    assertEquals(methods[1].config, { app_id: "g-1" });
-    assertEquals("allow_signup" in methods[0], false);
+    const email = ((await call(base)).body.authentication as { methods: Record<string, Row> }).methods.email;
+    assertEquals(email.forgot, { enable: false, type: ["RESET"] });
+    assertEquals(email.change_pwd, { enable: false });
+    assertEquals(email.signup, { enable: false, triangulation: "OFF", confirm_method: "OTP" });
 
-    // A product without rows: signup disabled, no methods, no service fallback.
+    // No rows at all: PSW, empty countries / urls / methods, no service fallback.
     fake.seed("backoffice.product_login_methods", []);
     fake.seed("backoffice.product_signup_settings", []);
     fake.seed("backoffice.service_login_methods_defaults", [
-      { service_id: SERVICE, environment: "staging", method_key: "msisdn_pin", enabled: true, display_order: 0, config: {} },
+      { service_id: SERVICE, environment: "staging", method_key: "msisdn", enabled: true, display_order: 0, config: {} },
     ]);
-    assertEquals((await call(base)).body.login_methods, { signup: { enabled: false, url: null }, methods: [] });
+    assertEquals((await call(base)).body.authentication, {
+      type: "PSW", suggested_countries: {}, url: { signup: "", forgot: "", change_pwd: "" }, methods: {},
+    });
+  });
+});
+
+Deno.test("get-product-config: ATOM_PRODUCT_ID comes from the product columns of the environment", async () => {
+  await withFake(async (fake) => {
+    seedProduct(fake);
+    fake.seed("backoffice.product_public_config", [
+      { product_locale_id: LOC_IT, environment: "staging", key: "ATOM_PRODUCT_ID", value: "from-config" },
+      { product_locale_id: LOC_IT, environment: "production", key: "ATOM_PRODUCT_ID", value: "from-config" },
+    ]);
+    const products = fake.rows("backoffice.products");
+    fake.seed("backoffice.products", products.map((p) => (p.id === PRODUCT ? { ...p, atom_product_id_staging: 2883, atom_product_id_production: null } : p)));
+    assertEquals(((await call(base)).body.config as Row).ATOM_PRODUCT_ID, "2883");
+    // Production id unset: the public config value is kept.
+    assertEquals(((await call({ ...base, environment: "production" })).body.config as Row).ATOM_PRODUCT_ID, "from-config");
   });
 });
 

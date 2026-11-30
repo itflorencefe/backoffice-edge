@@ -39,7 +39,10 @@ Deno.test("clone-service: copies service defaults, products, locales, login, sig
     fake.seed("backoffice.products", [{ id: "p1", service_id: "svc", slug: "it", display_name: "IT", country_code: "IT", is_global: false, native_bundle_id: null, status: "active" }]);
     fake.seed("backoffice.product_locales", [{ id: "l1", product_id: "p1", language_code: "it", display_name: "Italiano", is_default: true, status: "active" }]);
     fake.seed("backoffice.product_login_methods", [{ product_id: "p1", ...env, type: "msisdn", enabled: true, is_default: true, display_order: 0, config: { mode: "otp" } }]);
-    fake.seed("backoffice.product_signup_settings", [{ product_id: "p1", ...env, enabled: false, signup_url: null }]);
+    fake.seed("backoffice.product_signup_settings", [{
+      product_id: "p1", ...env, enabled: false, signup_url: null, login_type: "OTP",
+      suggested_countries: { ZA: { msisdn_prefix: "+27" } }, channel_settings: { msisdn: { msisdn_pinless: true } }, auth_urls: { signup: "/s" },
+    }]);
     fake.seed("backoffice.product_level_assets", [{ product_id: "p1", ...env, asset_key: "logo", url: "u", mime_type: "", metadata: {} }]);
     fake.seed("backoffice.product_branding", [{ product_locale_id: "l1", ...env, colors: { primary: "#fff" } }]);
     fake.seed("backoffice.product_translations", [{ product_locale_id: "l1", ...env, namespace: "common", key: "hi", value: "Ciao" }]);
@@ -64,7 +67,10 @@ Deno.test("clone-service: copies service defaults, products, locales, login, sig
     assertEquals(owned("backoffice.service_translations_defaults", "service_id", svc.id).map((t) => t.key), ["homeText"]);
     assertEquals(owned("backoffice.service_footer_items_defaults", "service_id", svc.id).map((t) => t.item_key), ["tos"]);
     assertEquals(owned("backoffice.product_login_methods", "product_id", product.id).map((m) => [m.type, (m.config as { mode: string }).mode]), [["msisdn", "otp"]]);
-    assertEquals(owned("backoffice.product_signup_settings", "product_id", product.id).length, 1);
+    const [settings] = owned("backoffice.product_signup_settings", "product_id", product.id);
+    assertEquals([settings.login_type, settings.suggested_countries, settings.channel_settings, settings.auth_urls], [
+      "OTP", { ZA: { msisdn_prefix: "+27" } }, { msisdn: { msisdn_pinless: true } }, { signup: "/s" },
+    ]);
     assertEquals(owned("backoffice.product_level_assets", "product_id", product.id).map((a) => a.asset_key), ["logo"]);
     assertEquals(owned("backoffice.product_branding", "product_locale_id", locale.id).length, 1);
     assertEquals(owned("backoffice.product_translations", "product_locale_id", locale.id).map((t) => t.key), ["hi"]);

@@ -8,13 +8,13 @@ import { normalizeAppClaims } from "../functions/_shared/verify-app-jwt.ts";
 import { type FakeSupabase, get, loadFunction, post, readJson, withFake } from "./harness.ts";
 
 const SECRET = "test-secret-test-secret-test-secret-00";
-const UPSTREAM = "https://dev-webshow-engine.dv-live.com";
+const UPSTREAM = "https://stag-webshow-engine.dv-live.com";
 const API_TOKEN = "dvlive-test-token";
 
 const handler = await loadFunction("dvlive", {
   APP_JWT_SECRET: SECRET,
   DVLIVE_ENV: "STAG",
-  DVLIVE_API_TOKEN: API_TOKEN,
+  DVLIVE_API_TOKEN_STAG: API_TOKEN,
 });
 
 async function appJwt(claims: Record<string, unknown>): Promise<string> {
@@ -51,7 +51,7 @@ function upstream(fake: FakeSupabase, reply: (path: string, method: string) => R
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-const SHOW = { name: "Show", startDate: "2026-11-01", endDate: "2026-12-01", round: null };
+const SHOW = { name: "Show", timezone: "Europe/Rome", startDate: "2026-11-01", endDate: "2026-12-01", round: null };
 
 Deno.test("dvlive: without a mode it returns the catalog, with no auth and no upstream call", async () => {
   await withFake(async (fake) => {
