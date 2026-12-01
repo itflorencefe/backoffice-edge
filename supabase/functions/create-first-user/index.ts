@@ -16,7 +16,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
  *   service_scope  text[] — '{}'
  *   product_scope  text[] — '{}'
  *
- * Call with anon (publishable) key as apikey + Authorization Bearer.
+ * Call with the publishable key (sb_publishable_…, or the legacy anon JWT) as apikey +
+ * Authorization Bearer. verify_jwt is off (config.toml): the new keys are not JWTs.
  * Uses SUPABASE_SERVICE_ROLE_KEY from the function env (never from the client).
  */
 
