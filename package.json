@@ -13,6 +13,7 @@
     "local:migrate": "node scripts/local-dev.mjs migrate",
     "local:reset": "node scripts/local-dev.mjs reset",
     "local:npmrc": "node scripts/local-dev.mjs npmrc",
+    "check:npmrc": "node scripts/npmrc-check.mjs",
     "local:functions": "node scripts/local-dev.mjs functions",
     "local:consumer": "node scripts/local-dev.mjs consumer",
     "local:dev": "node scripts/local-dev.mjs dev --target ../starter-backoffice-template",
