@@ -27,6 +27,7 @@ the starter on <http://localhost:5174>. Output lines are prefixed `[functions]` 
 | `npm run local:migrate` | Applies new migrations, keeping the data (after adding a migration) |
 | `npm run local:reset` | Recreates the database from migrations and seeds: **deletes the local data** |
 | `npm run local:npmrc -- --from <file>` | Copies an `.npmrc` with the `@digitalvirgo` token into the functions that need it (gitignored) |
+| `npm run check:npmrc [-- --functions <dir>]` | Checks those `.npmrc`: token accepted (`npm whoami`), package visible, version range of `deno.json` published. Also run by `local:functions` / `local:dev` |
 | `npm run local:functions` | Only serves the edge functions from `supabase/functions` with hot reload (keep it running) |
 | `npm run local:consumer -- --target <dir>` | Only writes `<dir>/.env.edge.local` (another back office) |
 | `npm run local:status` | URLs of the stack (API, Studio, mail); keys are never printed |
@@ -86,3 +87,15 @@ echo '{ "dns-search": ["."] }' | sudo tee /etc/docker/daemon.json   # merge by h
 sudo systemctl restart docker
 npm run local:start
 ```
+
+## "npm package '@digitalvirgo/…' does not exist"
+
+`supabase functions serve / deploy` prints this for any registry error, also when the package exists but the
+`.npmrc` token is expired or revoked. Run `npm run check:npmrc` (or `-- --functions ../starter-backoffice-template/supabase/functions`
+for a consumer):
+
+- `token rejected (E401)`: create a new **read-only** granular token on npmjs.com with access to the `@digitalvirgo`
+  scope, put it in the `.npmrc` (`//registry.npmjs.org/:_authToken=...`) and copy it with `npm run local:npmrc -- --from <file>`.
+  Granular tokens expire: note the expiry date.
+- `not visible (E404)`: the token works but its account / token has no access to that package.
+- `no published version matches the range`: the `deno.json` asks for a version that is not published.

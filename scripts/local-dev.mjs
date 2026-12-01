@@ -26,6 +26,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { main as checkNpmrc } from './npmrc-check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FUNCTIONS_DIR = path.join(ROOT, 'supabase/functions');
@@ -99,11 +100,15 @@ function copyNpmrc(from) {
   }
 }
 
-function serveFunctions() {
-  const missing = privateFunctions().filter((name) => !fs.existsSync(path.join(FUNCTIONS_DIR, name, '.npmrc')));
-  if (missing.length > 0) {
-    console.warn(`Without .npmrc (they will fail to load): ${missing.join(', ')}. Run: npm run local:npmrc -- --from <file>`);
+/** Checks the private-package .npmrc files (token, access, version); warns only, the other functions still work. */
+function warnNpmrc() {
+  if (checkNpmrc(['--functions', FUNCTIONS_DIR]) !== 0) {
+    console.warn('The functions marked FAIL will not load until their .npmrc is fixed (npm run check:npmrc).');
   }
+}
+
+function serveFunctions() {
+  warnNpmrc();
   const args = ['functions', 'serve'];
   if (fs.existsSync(FUNCTIONS_ENV)) args.push('--env-file', FUNCTIONS_ENV);
   else console.warn('No supabase/functions/.env: functions needing secrets (Atom, Pulsar, ...) will answer with errors.');
@@ -252,6 +257,7 @@ async function runDev(target, port, withFunctions) {
 
   if (withFunctions) {
     npmrcFromConsumer(dir);
+    warnNpmrc();
     const args = ['functions', 'serve'];
     if (fs.existsSync(FUNCTIONS_ENV)) args.push('--env-file', FUNCTIONS_ENV);
     else console.warn('No supabase/functions/.env: functions needing secrets (Atom, Pulsar, ...) will answer with errors.');
