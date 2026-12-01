@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0](https://github.com/itflorencefe/backoffice-edge/compare/1.3.0...1.4.0) (2026-12-01)
+
+### Features
+
+* check:npmrc tells an expired npm token from a missing package ([cb9920d](https://github.com/itflorencefe/backoffice-edge/commit/cb9920d6a73ef31bf5ee8562c94dc5d48951af6d))
+* Merge pull request [#13](https://github.com/itflorencefe/backoffice-edge/issues/13) from itflorencefe/fix/npm-token-check ([7168c73](https://github.com/itflorencefe/backoffice-edge/commit/7168c737ce2be8f9273631cb2956c473edf5e37c))
+
+### Bug Fixes
+
+* let create-first-user accept the new publishable key (verify_jwt off) ([e43d5fa](https://github.com/itflorencefe/backoffice-edge/commit/e43d5fab3dd5f66e4e9c8e4db819561a1edbff40))
+* Merge pull request [#12](https://github.com/itflorencefe/backoffice-edge/issues/12) from itflorencefe/fix/create-first-user-new-keys ([a766907](https://github.com/itflorencefe/backoffice-edge/commit/a7669076a2f54a20a755625b9fff05b3de96134c))
+
 ## [1.3.0](https://github.com/itflorencefe/backoffice-edge/compare/1.2.0...1.3.0) (2026-11-30)
 
 ### Features
