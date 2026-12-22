@@ -1,6 +1,15 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { resolveProduct } from "../_shared/resolve-product.ts";
+import {
+  collectFutureBoundaries,
+  earliestValidUntil,
+  normalizeHostname,
+  readSnapshotPayload,
+  resolveGetLookupMode,
+  snapshotCacheEnabled,
+  type SnapshotLookupMode,
+} from "../_shared/product-config-cache.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,11 +18,30 @@ const corsHeaders = {
     "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-function jsonResponse(data: unknown, status = 200) {
+function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
   });
+}
+
+function buildAdmin(onQueryError?: () => void): SupabaseClient {
+  return createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    onQueryError && {
+      global: {
+        fetch: async (input: string | URL | Request, init?: RequestInit) => {
+          const res = await fetch(input, init).catch((err) => {
+            onQueryError();
+            throw err;
+          });
+          if (!res.ok) onQueryError();
+          return res;
+        },
+      },
+    },
+  );
 }
 
 // BCP 47 valid locales set for locale resolution
@@ -88,12 +116,17 @@ function deepMerge(base: Record<string, unknown>, override: Record<string, unkno
   return result;
 }
 
-Deno.serve(async (req: Request) => {
-  try {
-    if (req.method === "OPTIONS") {
-      return new Response(null, { status: 200, headers: corsHeaders });
-    }
+/** What a publication needs to know about the response it stores. */
+type BuildTrace = {
+  /** Future instants at which the response would change. */
+  boundaries: number[];
+  /** A query failed: the live path answers without that section, a snapshot must not keep it. */
+  queryFailed: boolean;
+};
 
+/** Live configuration. */
+async function buildConfig(req: Request, trace?: BuildTrace): Promise<Response> {
+  try {
     const url = new URL(req.url);
     const forceInfo = url.searchParams.get("_forceinfo") === "1";
 
@@ -123,13 +156,10 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: false, error: "environment must be 'staging' or 'production'" }, 400);
     }
 
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
+    const supabase = buildAdmin(trace && (() => {
+      trace.queryFailed = true;
+    }));
 
-    // Normalize hostname: strip protocol prefix and trailing slashes
-    const normalizeHostname = (h: string) => h.replace(/^https?:\/\//, "").replace(/\/+$/, "");
     const cleanDomain = domain ? normalizeHostname(domain) : null;
 
     // Resolve product using the shared module
@@ -236,6 +266,10 @@ Deno.serve(async (req: Request) => {
       supabase.schema("backoffice").from("locale_avatar").select("configuration, themes, event, valid_from, valid_to, enabled")
         .eq("product_locale_id", locale.id).eq("environment", environment).eq("enabled", true),
     ]);
+
+    if (trace) {
+      for (const rows of [svcAvatar.data, prodAvatar.data, localeAvatar.data]) collectFutureBoundaries(rows, trace.boundaries);
+    }
 
     // 5. Merge branding (deep merge JSON fields)
     const baseBranding = svcBranding.data || {};
@@ -713,4 +747,208 @@ Deno.serve(async (req: Request) => {
       500
     );
   }
+}
+
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const LEASE_MS = 60 * 60 * 1000;
+
+type PublishMode = {
+  mode: SnapshotLookupMode;
+  /** Stored in the `slug` column: service slug, or native_bundle_id for bundle-*. */
+  slug: string;
+  country_code: string;
+  domain: string | null;
+  /** Lookup parameters of the GET this snapshot answers. */
+  query: Record<string, string>;
+};
+
+/**
+ * Publication (back office operators only, docs/PRODUCT_CONFIG_CACHE.md):
+ * `invalidate` takes the promotion lease, `refresh` rebuilds the snapshots, `release` gives the lease back.
+ */
+async function handlePublication(req: Request): Promise<Response> {
+  const admin = buildAdmin();
+  const bo = admin.schema("backoffice");
+
+  const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: identity, error: identityError } = await admin.auth.getUser(jwt);
+  if (identityError || !identity.user) return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
+
+  const { data: operator, error: operatorError } = await bo.from("backoffice_users")
+    .select("role, is_active, service_scope, product_scope")
+    .eq("user_id", identity.user.id)
+    .maybeSingle();
+  if (operatorError || !operator?.is_active || !["admin", "editor"].includes(operator.role)) {
+    return jsonResponse({ ok: false, error: "Forbidden" }, 403);
+  }
+
+  const input = await req.json().catch(() => null) as { product_id?: string; action?: string; token?: string } | null;
+  const action = input?.action ?? "";
+  if (
+    !UUID_RE.test(input?.product_id ?? "") ||
+    !["invalidate", "refresh", "release"].includes(action) ||
+    (action !== "invalidate" && !UUID_RE.test(input?.token ?? ""))
+  ) {
+    return jsonResponse({ ok: false, error: "Invalid publication request" }, 400);
+  }
+
+  const { data: product, error: productError } = await bo.from("products")
+    .select("id, slug, service_id, country_code, hostname_staging, hostname_production, native_bundle_id, is_default")
+    .eq("id", input!.product_id)
+    .maybeSingle();
+  if (productError || !product) return jsonResponse({ ok: false, error: "Product unavailable" }, 404);
+
+  const { data: service, error: serviceError } = await bo.from("services")
+    .select("slug").eq("id", product.service_id).maybeSingle();
+  if (serviceError || !service) throw new Error("Service unavailable");
+
+  // Scopes hold slugs; an empty scope means everything.
+  if (
+    operator.role !== "admin" && (
+      (operator.service_scope?.length && !operator.service_scope.includes(service.slug)) ||
+      (operator.product_scope?.length && !operator.product_scope.includes(product.slug))
+    )
+  ) {
+    return jsonResponse({ ok: false, error: "Forbidden" }, 403);
+  }
+
+  if (action !== "refresh") {
+    const { data: token, error } = await bo.rpc("config_cache_lock", {
+      p_product: product.id,
+      p_token: action === "release" ? input!.token : null,
+    });
+    if (error) {
+      if (error.message === "Promotion already running") return jsonResponse({ ok: false, error: error.message }, 409);
+      console.error("[error] [get-product-config] promotion lease failed", error.message);
+      return jsonResponse({ ok: false, error: "Configuration cache unavailable" }, 500);
+    }
+    return jsonResponse({ ok: true, token });
+  }
+
+  const { data: lease, error: leaseError } = await bo.from("product_config_cache")
+    .select("timestamp")
+    .eq("product_id", product.id)
+    .eq("publication_id", input!.token)
+    .eq("slug", "__promotion_lock__")
+    .eq("status", "failed")
+    .maybeSingle();
+  if (leaseError || !lease || Date.parse(lease.timestamp) <= Date.now() - LEASE_MS) {
+    return jsonResponse({ ok: false, error: "Promotion lease expired" }, 409);
+  }
+
+  // Before any read: a source change from here on invalidates this publication.
+  const { data: publication, error: beginError } = await bo.rpc("config_cache_begin", { p_product: product.id });
+  if (beginError || !publication) throw new Error("Unable to begin cache publication");
+
+  const { data: locales, error: localeError } = await bo.from("product_locales")
+    .select("language_code").eq("product_id", product.id).eq("status", "active");
+  if (localeError || !locales?.length) throw new Error("No active languages available");
+
+  const country = product.country_code;
+  const { data: countryProducts, error: countryError } = await bo.from("products")
+    .select("id").eq("service_id", product.service_id).eq("country_code", country).eq("status", "active");
+  if (countryError) throw new Error("Unable to validate country resolution");
+  const onlyOfCountry = countryProducts?.length === 1 && countryProducts[0].id === product.id;
+
+  const configs: Record<string, unknown>[] = [];
+  for (const environment of ["staging", "production"] as const) {
+    const hostname = environment === "staging" ? product.hostname_staging : product.hostname_production;
+    const bundleId = product.native_bundle_id as string | null;
+
+    const modes: PublishMode[] = [];
+    if (onlyOfCountry) {
+      modes.push({ mode: "slug-country", slug: service.slug, country_code: country, domain: null, query: { slug: service.slug, country_code: country } });
+    }
+    if (hostname) {
+      const domain = normalizeHostname(hostname);
+      modes.push({ mode: "domain", slug: service.slug, country_code: country, domain, query: { domain } });
+    }
+    if (bundleId) {
+      modes.push({ mode: "bundle-country", slug: bundleId, country_code: country, domain: null, query: { bundle_id: bundleId, country_code: country } });
+      if (product.is_default) {
+        modes.push({ mode: "bundle-default", slug: bundleId, country_code: "", domain: null, query: { bundle_id: bundleId } });
+      }
+    }
+    if (modes.length === 0) {
+      throw new Error(`An unambiguous hostname or bundle id is required for this product in ${environment}`);
+    }
+
+    for (const { language_code } of locales) {
+      for (const { query, ...target } of modes) {
+        const trace: BuildTrace = { boundaries: [], queryFailed: false };
+        const params = new URLSearchParams({ ...query, language_code, environment });
+        const source = await buildConfig(
+          new Request(`https://internal.invalid/?${params}`, { headers: { Authorization: "Bearer internal" } }),
+          trace,
+        );
+        const payload = await source.json();
+        if (!source.ok || payload.product?.id !== product.id || payload.language?.code !== language_code) {
+          throw new Error(
+            `The ${environment} configuration (${target.mode}, ${language_code}) does not resolve to this product` +
+              (payload.error ? `: ${payload.error}` : ""),
+          );
+        }
+        if (trace.queryFailed) throw new Error(`The ${environment} configuration could not be read completely`);
+        const { mode, ...columns } = target;
+        configs.push({ ...columns, lookup_mode: mode, language_code, environment, valid_until: earliestValidUntil(trace.boundaries), payload });
+      }
+    }
+  }
+
+  const { data: count, error: publishError } = await bo.rpc("config_cache_publish", {
+    p_product: product.id,
+    p_publication: publication,
+    p_configs: configs,
+  });
+  if (publishError) {
+    console.error("[error] [get-product-config] snapshot publication failed", publishError.message);
+    throw new Error("Publication changed during generation; retry promotion");
+  }
+  return jsonResponse({ ok: true, configurations: count });
+}
+
+/** Stored response of a public GET; null -> the live path answers. */
+async function readSnapshot(req: Request): Promise<Response | null> {
+  try {
+    const params = new URL(req.url).searchParams;
+    // Without authorization the live path answers 401.
+    if (params.get("_forceinfo") !== "1" && !(req.headers.get("Authorization") ?? "").startsWith("Bearer ")) return null;
+    if (params.get("show-dict") === "1") return null;
+
+    const lookup = resolveGetLookupMode({
+      domain: params.get("domain"),
+      slug: params.get("slug"),
+      country_code: params.get("country_code"),
+      bundle_id: params.get("bundle_id"),
+    });
+    if (!lookup) return null;
+
+    const { mode, ...key } = lookup;
+    const payload = await readSnapshotPayload(buildAdmin(), {
+      ...key,
+      lookup_mode: mode,
+      environment: params.get("environment") || "production",
+      language_code: params.get("language_code"),
+    });
+    return payload && jsonResponse(payload, 200, { "X-GPC-Cache": "hit", "Access-Control-Expose-Headers": "X-GPC-Cache" });
+  } catch (err) {
+    console.error("[error] [get-product-config] snapshot read failed", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+
+  if (req.method === "POST") {
+    try {
+      return await handlePublication(req);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Internal error";
+      console.error("[error] [get-product-config] publication failed", message);
+      return jsonResponse({ ok: false, error: message }, 500);
+    }
+  }
+
+  return (snapshotCacheEnabled() ? await readSnapshot(req) : null) ?? await buildConfig(req);
 });

@@ -10,6 +10,10 @@ Run the working tree on a local Supabase stack and use it from the starter befor
 
 Back office tables live in `backoffice` without the `bo_` prefix, app tables in `application`, read-only compat views in `public`: see [`docs/DUAL_SCHEMA.md`](docs/DUAL_SCHEMA.md) for the change and what each consumer repo has to update.
 
+## Product config cache
+
+`get-product-config` can serve stored snapshots, rebuilt at each promotion (`GPC_SNAPSHOT_CACHE`, off by default): see [`docs/PRODUCT_CONFIG_CACHE.md`](docs/PRODUCT_CONFIG_CACHE.md).
+
 ## Atom dev kit
 
 [`atom/`](atom/README.md) holds the Atom runner (direct SDK calls) and the smoke tests of the `atom` edge function. It is never synced to the consumers.
